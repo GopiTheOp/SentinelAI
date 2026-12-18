@@ -1,0 +1,76 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SentinelAI | Review desk</title>
+<style>
+*{box-sizing:border-box}body{background:#eef3f6;color:#162d41;font:15px/1.5 system-ui;margin:0}header{background:#102b40;color:white;padding:19px 6%;font-size:21px;font-weight:bold}header span{float:right;font:13px monospace;color:#86e9d2;margin-top:7px}main{width:min(1100px,94%);margin:auto;padding:20px 0}section,aside,article{background:white;border:1px solid #dae3eb;border-radius:15px;padding:22px}div.grid{display:grid;grid-template-columns:32% auto;gap:16px;margin:16px 0}h1,h2,h3,p{margin:0 0 12px}h3{font-size:13px;text-transform:uppercase;letter-spacing:1px;color:#48647a}button,select{background:#086b65;color:white;padding:11px;border:0;border-radius:7px;cursor:pointer;font:inherit}select{width:100%;background:#edf4f7;color:inherit}#queue{height:420px;overflow:auto}#queue button{width:100%;background:white;text-align:left;color:inherit;border-bottom:1px solid #eee}#queue button:hover,#queue .active{background:#dcf5ee}b{color:#08756b}small{color:#536d80}table{width:100%;text-align:right;border-collapse:collapse}td,th{padding:7px;border-bottom:1px solid #eee}td:first-child,th:first-child{text-align:left}section{overflow:auto}li{margin-bottom:7px}code{display:block;background:#edf4f7;padding:10px;margin:12px 0}#review{background:#193b55} @media(max-width:720px){div.grid{grid-template-columns:1fr}#queue{height:140px}header span{font-size:10px}}
+
+body{background:#091423;color:#e7eef8}header{background:#102139;border-bottom:1px solid #2a4058}
+section,aside,article{background:#122237;border-color:#283c53}
+h3,small{color:#acc1d8}b{color:#68dfc6}button{background:#12685f}button:hover{filter:brightness(1.2)}
+#queue button,select,code,input{background:#0d1a2c;color:#dae9ff;border:1px solid #29435d}
+#queue .active,#queue button:hover{background:#17474e}
+td,th{border-color:#2b4058}input{width:100%;padding:12px;border-radius:8px;margin:8px 0}
+#queue{height:560px}#answer{white-space:pre-wrap;color:#a7ebdd}#bars{display:flex;flex-wrap:wrap;gap:14px;margin-bottom:18px}
+#bars button{flex:1;background:#152b43;text-align:left;min-width:120px}
+#bars strong{display:block;font-size:24px}i{display:block;background:#60dec4;height:4px;margin-top:6px}
+@media print{header,aside,section,button,input,#bars,#tools,main>p,main>h1,article>p:last-child{display:none!important}div.grid{display:block}*{color:black!important;background:white!important}}
+</style>
+<header>Sentinel<span>REVIEW DESK  /  02</span><b style="color:#77ead1">AI</b></header>
+<main><h1>Account investigations</h1><div id="tools"><button id="load">Import CSV</button> <button onclick="location.reload()">Reset demo</button><input hidden type="file" accept=".csv" id="file"></div><p id="summary"></p>
+<div id="bars"></div><div class="grid"><aside><h3>Review queue</h3><select id="filter"><option>Alerts</option><option>Login rule only</option><option>ML only</option><option>Unflagged</option><option>Reviewed</option></select><div id="queue"></div></aside>
+<article><div id="details"></div><h3 id="source"></h3><div id="assist"><input id="question" maxlength="500" placeholder="Ask about this account or leave blank for a summary"><button id="ask">Investigate with Qwen</button> <small>Verify AI output against evidence</small></div><p id="answer"></p><button onclick="window.print()">Print / PDF</button> <button id="review">Mark reviewed</button> <button id="save">Export report</button><p><small>Session only · No account actions are taken.</small></p></article></div>
+<section><h2>Detector comparison</h2><p>200 held-out simulated accounts · 1,000 training examples · 15-minute windows</p><table id="metrics"></table><small>TP = true positives, FP = false positives, FN = missed incidents, TN = true negatives. Results apply only to this simulator.</small></section></main>
+<script>
+let [cases,results]=/*DATA*/;
+const el=id=>document.getElementById(id), reviewed=new Set();
+let current;
+const key='TOKEN_HERE';
+if(!key){el('tools').hidden=true;el('assist').hidden=true}
+function stats(){
+el('metrics').parentNode.hidden=!results.length;
+el('bars').replaceChildren();
+for(const [label,index] of [['All alerts',0],['Rule only',1],['ML only',2],['Unflagged',3]]){
+const count=cases.filter(c=>matches(c,index)).length;
+const button=document.createElement('button');
+button.innerHTML=label+'<strong>'+count+'</strong><i style="width:'+100*count/cases.length+'%"></i>';
+button.onclick=()=>{el('filter').selectedIndex=index;render()};
+el('bars').append(button)}
+el('metrics').innerHTML=[['Method','TP','FP','FN','TN','Precision %','Recall %','F1 %'],...results].map(row=>'<tr>'+row.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('');
+}
+function matches(c,i){return [c.alert,c.reason==='Login rule',c.reason==='ML score',!c.alert,reviewed.has(c.account)][i]}
+async function post(path,data){
+const res=await fetch(path,{method:'POST',headers:{'X-Desk':key},body:JSON.stringify(data)});
+if(!res.ok)throw Error();return res.json()}
+el('load').onclick=()=>el('file').click();
+el('file').onchange=async()=>{
+try{const text=await el('file').files[0].text();if(!text.trim())throw Error();
+[cases,results]=await post('/csv',{text});reviewed.clear();el('filter').selectedIndex=0;stats();render()}
+catch{alert('Use sample.csv columns, unique account IDs and 1–500 rows.')}};
+el('ask').onclick=async()=>{
+const c=current;if(!c)return;
+const q=el('question').value.trim()||'Summarise this alert and explain the next step.';
+el('ask').disabled=true;c.answer='Investigating…';render();
+try{const result=await post('/ask',{row:c.row,question:q});
+c.trace=result.trace;c.notes=result.notes;c.answer=q+'\n'+result.answer}
+catch{c.answer='Request failed. Check the Python terminal.'}
+el('ask').disabled=false;render()};
+function render(){
+ const list=cases.filter(c=>[c.alert,c.reason==='Login rule',c.reason==='ML score',!c.alert,reviewed.has(c.account)][el('filter').selectedIndex]);
+ el('summary').textContent=cases.filter(c=>c.alert).length+' alerts across '+cases.length+' accounts  ·  '+reviewed.size+' reviewed  ·  '+list.length+' in this view';
+ if(!list.includes(current))current=list[0];
+ el('queue').replaceChildren();
+ for(const c of list){
+ const btn=document.createElement('button');btn.innerHTML='<strong>'+c.account+'</strong> '+(reviewed.has(c.account)?'✓':'')+'<br><small>'+c.reason+' · '+c.score+'%</small>';
+ btn.onclick=()=>{current=c;render()};if(current===c)btn.className='active';el('queue').append(btn)}
+ const c=current;
+ el('review').disabled=el('save').disabled=!c;
+ el('source').textContent=results.length?'Synthetic demo • 15 min windows':'Imported CSV • unlabelled';
+el('answer').textContent=c?.answer||'';
+el('assist').hidden=!key||!c;
+if(!c){el('details').innerHTML='<p>No accounts in this view.</p>';return}
+ el('review').textContent=reviewed.has(c.account)?'Undo review':'Mark reviewed';
+ el('details').innerHTML='<h2>'+c.account+' · <b>'+c.reason+'</b></h2><p>ML score <strong>'+c.score+'%</strong> (threshold 50%) · Login rule '+(c.rule?'matched':'did not match')+'</p><h3>Observed evidence</h3><ul><li>'+c.observed.join('</li><li>')+'</li></ul><h3>Investigation trace</h3><code>'+c.trace.join(' / ')+'</code><h3>Suggested checks</h3><ul><li>'+c.notes.join('</li><li>')+'</li></ul>';
+}
+el('filter').onchange=render;
+el('review').onclick=()=>{const id=current.account;reviewed.has(id)?reviewed.delete(id):reviewed.add(id);render()};
+el('save').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([el('source').textContent+'\n'+el('details').innerText+'\n'+el('answer').textContent+'\nReviewed: '+reviewed.has(current.account)]));a.download=current.account+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+stats();render()
+</script>
